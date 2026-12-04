@@ -1,3 +1,5 @@
+import { generateReply } from './agent.js';
+import { createKey, listKeys, deleteKey, setEnabled, verify as verifyKey, rateOk, logCall, recentLogs, SCOPES } from './apikeys.js';
 import fs from 'node:fs';
 import { BUILD_DIR } from './assistant.js';
 import { limiterStats } from './limiter.js';
@@ -67,14 +69,21 @@ const apiKeyOk = (req) => {
   const got = String(req.headers['x-api-key'] || '');
   return k.length >= 16 && got.length === k.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(k));
 };
-const hits = [];
+// Key-authenticated routes for other projects: path -> required scope. Everything else needs the dashboard login.
+const KEY_ROUTES = { 'POST /alerts': 'alert', 'POST /ask': 'ask', 'POST /messages': 'send', 'GET /ext/status': 'status' };
 api.use((req, res, next) => {
   if (validToken(cookieToken(req))) return next();
-  if (['/alerts'].includes(req.path) && req.method === 'POST' && apiKeyOk(req)) {
-    const now = Date.now();
-    while (hits.length && hits[0] < now - 60000) hits.shift();
-    if (hits.length >= 30) return res.status(429).json({ error: 'Rate limit: 30 alerts per minute' });
-    hits.push(now);
+  const need = KEY_ROUTES[`${req.method} ${req.path}`];
+  const raw = req.headers['x-api-key'] || '';
+  if (need && raw) {
+    const t0 = Date.now();
+    const k = verifyKey(raw);
+    const done = (status, note) => logCall({ key_name: k?.name, method: req.method, path: req.path, status, ms: Date.now() - t0, ip: req.ip, note });
+    if (!k) { done(401, 'bad key'); return res.status(401).json({ error: 'Invalid API key' }); }
+    if (!k.scopes.includes(need)) { done(403, `missing scope ${need}`); return res.status(403).json({ error: `This key has no "${need}" permission` }); }
+    if (!rateOk(k.name, k.rate)) { done(429, 'rate limit'); return res.status(429).json({ error: `Rate limit: ${k.rate} requests per minute for this key` }); }
+    req.apiKey = k;
+    res.on('finish', () => done(res.statusCode, req.apiNote || ''));
     return next();
   }
   return res.status(401).json({ error: 'Not logged in' });
@@ -145,6 +154,44 @@ api.get('/contacts/:id/export', (req, res) => {
     res.json({ contact: c, messages: msgs });
   }
 });
+
+// ---------- API for other projects ----------
+api.get('/ext/status', (_req, res) => { const st = getSettings(); res.json({ ok: true, whatsapp: wa.status().state, reply_mode: st.access_mode, ai_enabled: !!st.ai_enabled, uptime_s: Math.round(process.uptime()) }); });
+
+// Ask the agent a question over HTTP. The answer comes back in the response and is NOT sent on WhatsApp. Runs with guest rules in its own session.
+api.post('/ask', wrap(async (req, res) => {
+  const text = String(req.body.text || '').trim().slice(0, 2000);
+  if (!text) throw new Error('"text" is required');
+  const session = String(req.body.session || 'default').replace(/[^\w-]/g, '').slice(0, 40) || 'default';
+  const id = `api:${req.apiKey.name}:${session}`;
+  store.upsertContact({ id, channel: 'api', chatId: id, name: `API ${req.apiKey.name} / ${session}` });
+  store.addMessage({ contactId: id, direction: 'in', sender: 'user', type: 'text', text, status: 'received' });
+  const r = await generateReply(id);
+  const out = String(r.text || '').replace(/\[(?:[A-Z][A-Z _-]{2,}|Image|Sticker|Voice note|Audio|Video|Document)[^\]]{0,40}\]/g, '').trim();
+  store.addMessage({ contactId: id, direction: 'out', sender: 'ai', type: 'text', text: out, status: 'sent', meta: { via: 'api', key: req.apiKey.name } });
+  req.apiNote = `session ${session}`;
+  res.json({ ok: true, session, reply: out });
+}));
+
+// Send a message to an allow-listed number (or the owner's self chat). Numbers that are not allow-listed are always refused.
+api.post('/messages', wrap(async (req, res) => {
+  const text = String(req.body.text || '').trim().slice(0, 1500);
+  if (!text) throw new Error('"text" is required');
+  const to = String(req.body.to || '');
+  const all = store.listContacts({ search: '', filter: 'all' });
+  const digits = (x) => String(x || '').replace(/\D/g, '');
+  const target = to === 'self' ? all.find((c) => /self chat/i.test(c.name || '')) : all.find((c) => c.channel === 'wa' && digits(c.phone) === digits(to) && c.allowed);
+  if (!target) { req.apiNote = 'refused: not allow-listed'; return res.status(403).json({ error: 'Recipient is not the self chat or an allow-listed number' }); }
+  await sendText(target.id, text, { sender: 'ai', humanize: false, meta: { via: 'api', key: req.apiKey.name } });
+  res.json({ ok: true, delivered_to: to === 'self' ? 'self' : digits(to) });
+}));
+
+// Key management (dashboard login only). The key is shown once when created.
+api.get('/api-keys', (_req, res) => res.json({ scopes: SCOPES, keys: listKeys() }));
+api.post('/api-keys', wrap((req, res) => res.json(createKey(req.body || {}))));
+api.put('/api-keys/:id', wrap((req, res) => { setEnabled(req.params.id, !!req.body.enabled); res.json({ ok: true }); }));
+api.delete('/api-keys/:id', (req, res) => { deleteKey(req.params.id); res.json({ ok: true }); });
+api.get('/api-logs', (req, res) => res.json(recentLogs(Number(req.query.limit) || 200)));
 
 // Start a new chat with any WhatsApp number.
 // Generic alert endpoint for any project. Body: { to: "91XXXXXXXXXX" | "self", text } or { to, template: "name", values: {..} }.

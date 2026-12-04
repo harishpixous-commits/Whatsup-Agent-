@@ -131,7 +131,3 @@ data/                 created on first run: database + WhatsApp login
 - **Forgot the password**: set `ADMIN_PASSWORD` in `.env` and restart.
 
 Inspired by [csr1010/whatsapp-ai-agent-sdk](https://github.com/csr1010/whatsapp-ai-agent-sdk) and [lucasboscatti/Whatsapp-Langgraph-Agent-Integration](https://github.com/lucasboscatti/Whatsapp-Langgraph-Agent-Integration). MIT licensed.
-
-
-## v6 additions
-Reply modes (Everyone / Only allow-list / Only me), roles per number, global and per-number knowledge, per-chat queue with a global concurrency limit, alert routing for other projects, connector roles, admin-only build mode, calculator tool. See docs/ARCHITECTURE.md and docs/INTEGRATION.md. Secrets live only in `.env` (see `.env.example`), never in the repo.
