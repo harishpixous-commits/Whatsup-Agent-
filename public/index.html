@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WhatsApp AI Agent — Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Login -->
+  <div id="login" class="login hidden">
+    <form id="loginForm" class="login-card">
+      <div class="brand big"><span class="logo">💬</span> WhatsApp AI Agent</div>
+      <p class="muted">Enter the admin password (from your <code>.env</code> or printed in the terminal).</p>
+      <input id="loginPassword" type="password" placeholder="Admin password" autocomplete="current-password" required />
+      <button class="btn primary" type="submit">Log in</button>
+      <p id="loginError" class="error"></p>
+    </form>
+  </div>
+
+  <!-- App -->
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand"><span class="logo">💬</span><span>AI Agent</span></div>
+      <nav id="nav">
+        <a data-page="overview" class="active"><span>🏠</span>Overview</a>
+        <a data-page="chats"><span>💬</span>Chats <b id="unreadBadge" class="badge hidden"></b></a>
+        <a data-page="playground"><span>🧪</span>Test chat</a>
+        <a data-page="knowledge"><span>📚</span>Knowledge</a>
+        <a data-page="connectors"><span>🔌</span>Connectors</a>
+        <a data-page="settings"><span>⚙️</span>Settings</a>
+        <a data-page="data"><span>🛡️</span>Data &amp; privacy</a>
+        <a data-page="logs"><span>📜</span>Activity log</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div id="connPill" class="pill">…</div>
+        <button id="logoutBtn" class="btn ghost small">Log out</button>
+      </div>
+    </aside>
+
+    <main id="main">
+      <!-- Overview -->
+      <section id="page-overview" class="page">
+        <h1>Overview</h1>
+        <div class="grid two">
+          <div class="card" id="waCard">
+            <h2>WhatsApp connection</h2>
+            <div id="waBody"></div>
+          </div>
+          <div class="card">
+            <h2>AI brain</h2>
+            <div id="aiBody"></div>
+            <div class="row gap top">
+              <label class="switch"><input type="checkbox" id="globalAi" /><span></span></label>
+              <div><b>AI auto-reply</b><div class="muted small">Master switch for all chats</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="tiles" id="tiles"></div>
+        <div class="card">
+          <h2>Last 14 days</h2>
+          <div id="chart" class="chart"></div>
+          <div class="legend"><span class="dot in"></span>Incoming <span class="dot ai"></span>AI replies <span class="dot human"></span>Your replies</div>
+        </div>
+        <div class="card">
+          <h2>How to chat with your agent</h2>
+          <ol class="steps">
+            <li>Link WhatsApp above (scan the QR code with <b>WhatsApp → Settings → Linked devices → Link a device</b>).</li>
+            <li><b>Only one phone?</b> Open your own <b>“Message yourself”</b> chat in WhatsApp and type — the AI replies there.</li>
+            <li>Anyone who messages your number gets AI replies (change who in <a data-goto="settings">Settings</a>).</li>
+            <li>Reply yourself from your phone or from <a data-goto="chats">Chats</a> — the AI pauses for that chat so you can take over.</li>
+            <li>Teach it your business info in <a data-goto="knowledge">Knowledge</a>. Try everything safely in <a data-goto="playground">Test chat</a>.</li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- Chats -->
+      <section id="page-chats" class="page chats-page hidden">
+        <div class="chat-list">
+          <div class="chat-list-head">
+            <input id="contactSearch" type="search" placeholder="Search name, number, notes…" />
+            <button id="newMsgBtn" class="btn primary small" title="Message a new number">＋</button>
+          </div>
+          <div class="chips" id="contactFilters">
+            <button data-filter="" class="chip active">All</button>
+            <button data-filter="unread" class="chip">Unread</button>
+            <button data-filter="needs_human" class="chip">Needs you</button>
+            <button data-filter="paused" class="chip">AI paused</button>
+            <button data-filter="groups" class="chip">Groups</button>
+            <button data-filter="blocked" class="chip">Blocked</button>
+          </div>
+          <div id="contactList" class="contacts"></div>
+        </div>
+        <div class="conversation" id="conversation">
+          <div class="empty-state">Select a chat</div>
+        </div>
+        <div class="details hidden" id="details"></div>
+      </section>
+
+      <!-- Playground -->
+      <section id="page-playground" class="page hidden">
+        <div class="page-head">
+          <h1>Test chat</h1>
+          <div class="row gap">
+            <span class="muted small">Uses the same settings, prompt, memory and knowledge as WhatsApp.</span>
+            <button id="pgClear" class="btn ghost small">Clear test chat</button>
+          </div>
+        </div>
+        <div class="card pg">
+          <div id="pgMessages" class="messages"></div>
+          <form id="pgForm" class="composer">
+            <textarea id="pgInput" rows="1" placeholder="Type a message as if you were a customer…"></textarea>
+            <button class="btn primary">Send</button>
+          </form>
+          <div id="pgStatus" class="muted small pad"></div>
+        </div>
+      </section>
+
+      <!-- Knowledge -->
+      <section id="page-knowledge" class="page hidden">
+        <div class="page-head">
+          <h1>Knowledge base</h1>
+          <div class="row gap">
+            <label class="btn ghost small">Import .txt / .md<input id="kbFile" type="file" accept=".txt,.md,.csv,.json" hidden multiple /></label>
+            <button id="kbAdd" class="btn primary small">＋ Add entry</button>
+          </div>
+        </div>
+        <p class="muted">Facts the AI uses to answer: prices, timings, products, FAQs, policies. The most relevant entries are given to the AI for each question.</p>
+        <div id="kbList" class="kb-list"></div>
+      </section>
+
+      <!-- Connectors -->
+      <section id="page-connectors" class="page hidden">
+        <div class="page-head">
+          <h1>Connectors</h1>
+          <button id="cnAdd" class="btn primary small">＋ Connect a source</button>
+        </div>
+        <p class="muted">Let the AI look things up in your other projects, read-only. Pick a SQLite file, PostgreSQL database, JSON web endpoint or a folder of documents. For databases you save the SELECT queries; the AI can only run those, with a search word.</p>
+        <div id="cnList" class="kb-list"></div>
+      </section>
+
+      <!-- Settings -->
+      <section id="page-settings" class="page hidden">
+        <div class="page-head">
+          <h1>Settings</h1>
+          <div class="row gap">
+            <button id="settingsReset" class="btn ghost small">Reset to defaults</button>
+            <button id="settingsSave" class="btn primary">Save settings</button>
+          </div>
+        </div>
+        <form id="settingsForm"></form>
+      </section>
+
+      <!-- Data -->
+      <section id="page-data" class="page hidden">
+        <h1>Data &amp; privacy</h1>
+        <p class="muted">Everything is stored locally in <code>data/agent.db</code> on your own machine. Nothing is sent anywhere except the messages the AI provider needs to answer.</p>
+        <div class="grid two">
+          <div class="card">
+            <h2>Export</h2>
+            <p class="muted">Download every contact, message, knowledge entry and setting as JSON.</p>
+            <a class="btn primary" href="/api/export">Download full export</a>
+          </div>
+          <div class="card">
+            <h2>Auto-delete old messages</h2>
+            <p class="muted">Messages older than this are deleted every hour. 0 = keep forever.</p>
+            <div class="row gap"><input id="retention" type="number" min="0" style="width:120px" /> days <button id="retentionSave" class="btn ghost small">Save</button></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Search all messages</h2>
+          <form id="searchForm" class="row gap"><input id="searchQ" type="search" placeholder="Search text in every chat…" /><button class="btn ghost">Search</button></form>
+          <div id="searchResults" class="search-results"></div>
+        </div>
+        <div class="card danger">
+          <h2>Delete everything</h2>
+          <p class="muted">Permanently removes all contacts, chats and logs. Tick to also delete knowledge or settings.</p>
+          <div class="row gap wrap">
+            <label class="check"><input type="checkbox" id="wipeKb" /> Also knowledge</label>
+            <label class="check"><input type="checkbox" id="wipeSettings" /> Also settings</label>
+            <input id="wipeConfirm" placeholder="Type DELETE" style="width:140px" />
+            <button id="wipeBtn" class="btn danger">Delete all data</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Logs -->
+      <section id="page-logs" class="page hidden">
+        <div class="page-head"><h1>Activity log</h1><button id="logsRefresh" class="btn ghost small">Refresh</button></div>
+        <div id="logs" class="logs card"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+  <div id="toasts" class="toasts"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

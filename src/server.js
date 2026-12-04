@@ -1,0 +1,293 @@
+import fs from 'node:fs';
+import { BUILD_DIR } from './assistant.js';
+import { limiterStats } from './limiter.js';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import express from 'express';
+import { config } from './config.js';
+import * as store from './db.js';
+import { getSettings, updateSettings, resetSettings, PROVIDERS, providerConfigured, DEFAULTS } from './settings.js';
+import { listModels, transcriptionProvider } from './llm.js';
+import { importText } from './knowledge.js';
+import { addClient, emit } from './events.js';
+import { handleIncoming, sendText, noteHumanReply } from './pipeline.js';
+import { getChannel } from './channels/index.js';
+import * as wa from './channels/baileys.js';
+import * as cloud from './channels/cloud.js';
+import * as connectors from './connectors/index.js';
+
+export const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+app.use(express.json({ limit: '5mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
+
+// ---------- WhatsApp Cloud API webhook (public) ----------
+app.use('/webhook/whatsapp', cloud.cloudRouter());
+app.get('/health', (_req, res) => res.json({ ok: true, whatsapp: wa.status().state }));
+
+// ---------- admin auth ----------
+const SESSION_MS = 7 * 24 * 3600 * 1000;
+const sign = (v) => crypto.createHmac('sha256', config.sessionSecret).update(v).digest('base64url');
+const makeToken = () => { const exp = String(Date.now() + SESSION_MS); return `${exp}.${sign(exp)}`; };
+function validToken(t) {
+  if (!t) return false;
+  const [exp, sig] = t.split('.');
+  if (!exp || !sig || Number(exp) < Date.now()) return false;
+  const good = sign(exp);
+  return sig.length === good.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good));
+}
+const cookieToken = (req) => (req.headers.cookie || '').split(';').map((s) => s.trim()).find((s) => s.startsWith('wa_admin='))?.slice(9);
+
+const attempts = new Map();
+app.post('/api/login', (req, res) => {
+  const ip = req.ip;
+  const a = attempts.get(ip) || { n: 0, until: 0 };
+  if (a.until > Date.now()) return res.status(429).json({ error: 'Too many attempts. Wait a minute.' });
+  const pw = String(req.body?.password || '');
+  const ok = pw.length === config.adminPassword.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(config.adminPassword));
+  if (!ok) {
+    a.n += 1; if (a.n >= 5) { a.until = Date.now() + 60_000; a.n = 0; }
+    attempts.set(ip, a);
+    return res.status(401).json({ error: 'Wrong password' });
+  }
+  attempts.delete(ip);
+  res.setHeader('Set-Cookie', `wa_admin=${makeToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${config.cookieSecure ? '; Secure' : ''}`);
+  res.json({ ok: true });
+});
+app.post('/api/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', 'wa_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+  res.json({ ok: true });
+});
+app.get('/api/me', (req, res) => res.json({ loggedIn: validToken(cookieToken(req)) }));
+
+const api = express.Router();
+// Machine access for other projects: header "x-api-key: <INTEGRATION_API_KEY>", only for /alerts and /send.
+const apiKeyOk = (req) => {
+  const k = process.env.INTEGRATION_API_KEY || '';
+  const got = String(req.headers['x-api-key'] || '');
+  return k.length >= 16 && got.length === k.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(k));
+};
+const hits = [];
+api.use((req, res, next) => {
+  if (validToken(cookieToken(req))) return next();
+  if (['/alerts'].includes(req.path) && req.method === 'POST' && apiKeyOk(req)) {
+    const now = Date.now();
+    while (hits.length && hits[0] < now - 60000) hits.shift();
+    if (hits.length >= 30) return res.status(429).json({ error: 'Rate limit: 30 alerts per minute' });
+    hits.push(now);
+    return next();
+  }
+  return res.status(401).json({ error: 'Not logged in' });
+});
+const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => res.status(400).json({ error: e.message }));
+
+// ---------- live events ----------
+api.get('/events', (req, res) => {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  res.write(`event: whatsapp\ndata: ${JSON.stringify(wa.status())}\n\n`);
+  addClient(res);
+});
+
+// ---------- status / WhatsApp connection ----------
+api.get('/status', (_req, res) => {
+  const s = getSettings();
+  res.json({
+    whatsapp: wa.status(),
+    cloud: cloud.status(),
+    ai: { provider: s.provider, model: s.model, configured: providerConfigured(s.provider), enabled: s.ai_enabled },
+    voice: { available: Boolean(transcriptionProvider()), enabled: s.voice_enabled },
+    stats: store.getStats(),
+    webhookUrl: '/webhook/whatsapp',
+  });
+});
+api.post('/whatsapp/logout', wrap(async (_req, res) => { await wa.logout(); res.json({ ok: true }); }));
+api.post('/whatsapp/restart', wrap(async (_req, res) => { await wa.restart(); res.json({ ok: true }); }));
+api.post('/whatsapp/pair', wrap(async (req, res) => res.json({ code: await wa.pairingCode(req.body.phone) })));
+
+// ---------- contacts & chats ----------
+api.get('/contacts', (req, res) => res.json(store.listContacts({ search: req.query.search || '', filter: req.query.filter || '' })));
+api.get('/contacts/:id', (req, res) => {
+  const c = store.getContact(req.params.id);
+  c ? res.json(c) : res.status(404).json({ error: 'Not found' });
+});
+api.patch('/contacts/:id', (req, res) => {
+  if (!store.getContact(req.params.id)) return res.status(404).json({ error: 'Not found' });
+  const patch = { ...req.body };
+  if (patch.resume) { patch.ai_paused = 0; patch.paused_until = 0; patch.needs_human = 0; delete patch.resume; }
+  const c = store.updateContact(req.params.id, patch);
+  emit('contact', c);
+  res.json(c);
+});
+api.delete('/contacts/:id', (req, res) => { store.deleteContact(req.params.id); emit('contact_deleted', { id: req.params.id }); res.json({ ok: true }); });
+api.get('/contacts/:id/messages', (req, res) => {
+  store.updateContact(req.params.id, { unread: 0 });
+  res.json(store.listMessages(req.params.id, { before: Number(req.query.before) || 0, limit: Math.min(500, Number(req.query.limit) || 100) }));
+});
+api.delete('/contacts/:id/messages', (req, res) => { store.clearMessages(req.params.id); emit('contact', store.getContact(req.params.id)); res.json({ ok: true }); });
+api.post('/contacts/:id/reset-context', (req, res) => res.json(store.updateContact(req.params.id, { context_reset_at: Date.now() })));
+api.post('/contacts/:id/send', wrap(async (req, res) => {
+  const text = String(req.body.text || '').trim();
+  if (!text) throw new Error('Message is empty');
+  const sent = await sendText(req.params.id, text, { sender: 'human' });
+  if (req.body.pauseAi !== false) noteHumanReply(req.params.id);
+  res.json(sent);
+}));
+api.get('/contacts/:id/export', (req, res) => {
+  const c = store.getContact(req.params.id);
+  if (!c) return res.status(404).json({ error: 'Not found' });
+  const msgs = store.listMessages(c.id, { limit: 100000 });
+  const fname = `chat-${(c.name || c.phone || 'contact').replace(/[^\w-]+/g, '_')}`;
+  if (req.query.format === 'txt') {
+    res.setHeader('content-disposition', `attachment; filename="${fname}.txt"`);
+    res.type('text/plain').send(msgs.map((m) => `[${new Date(m.created_at).toLocaleString()}] ${m.direction === 'in' ? (m.sender_name || c.name || c.phone || 'User') : m.sender.toUpperCase()}: ${m.text}`).join('\n'));
+  } else {
+    res.setHeader('content-disposition', `attachment; filename="${fname}.json"`);
+    res.json({ contact: c, messages: msgs });
+  }
+});
+
+// Start a new chat with any WhatsApp number.
+// Generic alert endpoint for any project. Body: { to: "91XXXXXXXXXX" | "self", text } or { to, template: "name", values: {..} }.
+// Delivered only to the self chat or to allow-listed numbers, so it cannot message strangers.
+api.post('/alerts', wrap(async (req, res) => {
+  let text = String(req.body.text || '').trim();
+  if (!text && req.body.template) {
+    let tpls = {};
+    try { tpls = JSON.parse(getSettings().alert_templates || '{}'); } catch { throw new Error('alert_templates setting is not valid JSON'); }
+    const t = tpls[req.body.template];
+    if (!t) throw new Error(`Unknown template "${req.body.template}"`);
+    text = String(t).replace(/\{(\w+)\}/g, (_m, k) => String((req.body.values || {})[k] ?? ''));
+  }
+  if (!text) throw new Error('Send "text" or "template" + "values"');
+  const all = store.listContacts({ search: '', filter: 'all' });
+  const digits = (x) => String(x || '').replace(/\D/g, '');
+  // Recipients: explicit "to", else routed by project + alert type (alert_routes setting), else self.
+  let targets = req.body.to ? [].concat(req.body.to).map(String) : null;
+  const project = String(req.body.project || ''), type = String(req.body.type || req.body.template || '');
+  if (!targets) {
+    let routes = {};
+    try { routes = JSON.parse(getSettings().alert_routes || '{}'); } catch { throw new Error('alert_routes setting is not valid JSON'); }
+    const r = routes[project] || {};
+    targets = (r[type] || r['*'] || { to: ['self'] }).to || ['self'];
+  }
+  const delivered = [], skipped = [];
+  for (const t of targets) {
+    let list = [];
+    if (t === 'self') list = all.filter((c) => /self chat/i.test(c.name || ''));
+    else if (t.startsWith('role:')) list = all.filter((c) => c.channel === 'wa' && c.allowed && (c.role || getSettings().default_role) === t.slice(5));
+    else list = all.filter((c) => c.channel === 'wa' && digits(c.phone) === digits(t) && c.allowed);
+    if (!list.length) { skipped.push(t); continue; }
+    for (const target of list) {
+      await sendText(target.id, `🔔 ${text.slice(0, 1500)}`, { sender: 'ai', humanize: false, meta: { alert: true, project, type } });
+      delivered.push(target.id);
+    }
+  }
+  if (!delivered.length) return res.status(403).json({ error: 'No recipient is the self chat or an allow-listed number', skipped });
+  res.json({ ok: true, delivered_to: delivered, skipped });
+}));
+
+api.post('/send', wrap(async (req, res) => {
+  const text = String(req.body.text || '').trim();
+  if (!text) throw new Error('Message is empty');
+  const digits = String(req.body.phone || '').replace(/\D/g, '');
+  let channel = req.body.channel || (wa.status().state === 'connected' ? 'wa' : 'cloud');
+  let chatId, id;
+  if (channel === 'wa') { chatId = await wa.resolveNumber(digits); id = `wa:${chatId}`; }
+  else if (channel === 'cloud') { if (!getChannel('cloud')) throw new Error('No WhatsApp connection available'); chatId = digits; id = `cloud:${digits}`; }
+  else throw new Error('Unknown channel');
+  store.upsertContact({ id, channel, chatId, phone: digits, name: req.body.name || '' });
+  const sent = await sendText(id, text, { sender: 'human' });
+  if (req.body.pauseAi) noteHumanReply(id);
+  res.json({ contactId: id, sent });
+}));
+
+api.get('/search', (req, res) => res.json(store.searchMessages(String(req.query.q || ''))));
+
+// ---------- test chat (playground) ----------
+const PG = 'playground:me';
+api.post('/playground/send', wrap(async (req, res) => {
+  const text = String(req.body.text || '').trim();
+  if (!text) throw new Error('Message is empty');
+  const g = /^load\d+$/.test(String(req.body.chat || '')) ? `playground:${req.body.chat}` : (req.body.guest ? 'playground:guest' : PG);
+  await handleIncoming({ channel: 'playground', chatId: g.slice(11), contactId: g, name: req.body.guest ? 'Test guest' : 'Test chat (dashboard)', text, type: 'text' });
+  res.json({ ok: true, contactId: g });
+}));
+api.get('/builds', (_req, res) => {
+  const out = [];
+  if (fs.existsSync(BUILD_DIR)) for (const p of fs.readdirSync(BUILD_DIR)) for (const f of fs.readdirSync(path.join(BUILD_DIR, p))) out.push({ project: p, file: f, bytes: fs.statSync(path.join(BUILD_DIR, p, f)).size, url: `/api/builds/${p}/${f}` });
+  res.json(out);
+});
+api.get('/builds/:p/:f', (req, res) => {
+  const p = String(req.params.p).replace(/[^a-z0-9-]/g, ''), f = String(req.params.f).replace(/[^\w.-]/g, '');
+  const file = path.join(BUILD_DIR, p, f);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'Not found' });
+  res.set('Content-Security-Policy', 'sandbox'); res.set('Content-Type', f.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8');
+  res.send(fs.readFileSync(file));
+});
+api.get('/limiter', (_req, res) => res.json(limiterStats()));
+api.get('/playground', (req, res) => { const g = /^load\d+$/.test(String(req.query.chat || '')) ? `playground:${req.query.chat}` : req.query.guest ? 'playground:guest' : PG; res.json({ contact: store.getContact(g) || null, messages: store.getContact(g) ? store.listMessages(g, { limit: 200 }) : [] }); });
+api.delete('/playground', (req, res) => { store.deleteContact(req.query.guest ? 'playground:guest' : PG); res.json({ ok: true }); });
+
+// ---------- connectors (read-only links to other projects' data) ----------
+api.get('/connectors', (_req, res) => res.json(connectors.listRaw().map(connectors.redact)));
+api.post('/connectors', wrap((req, res) => res.json(connectors.redact(connectors.save(req.body)))));
+api.put('/connectors/:id', wrap((req, res) => res.json(connectors.redact(connectors.save({ ...connectors.getRaw(Number(req.params.id)), ...req.body }, Number(req.params.id))))));
+api.delete('/connectors/:id', (req, res) => { connectors.remove(Number(req.params.id)); res.json({ ok: true }); });
+api.post('/connectors/:id/test', wrap(async (req, res) => {
+  const c = connectors.getRaw(Number(req.params.id)); if (!c) throw new Error('Not found');
+  const rows = await connectors.run(c, String(req.body?.query || ''), req.body?.query_name);
+  res.json({ count: rows.length, rows: rows.slice(0, 8) });
+}));
+api.post('/connectors/:id/import', wrap(async (req, res) => {
+  const c = connectors.getRaw(Number(req.params.id)); if (!c) throw new Error('Not found');
+  res.json({ added: await connectors.importToKnowledge(c, req.body?.query_name, store.addKnowledge) });
+}));
+
+// ---------- knowledge base ----------
+api.get('/knowledge', (_req, res) => res.json(store.listKnowledge()));
+api.post('/knowledge', wrap((req, res) => {
+  const { title, content } = req.body;
+  if (!title?.trim() || !content?.trim()) throw new Error('Title and content are required');
+  res.json(store.addKnowledge({ title: title.trim(), content: content.trim(), enabled: req.body.enabled !== false, scope: String(req.body.scope || '').replace(/\D/g, '') || String(req.body.scope || '') }));
+}));
+api.post('/knowledge/import', wrap((req, res) => {
+  const items = importText(String(req.body.name || 'Imported'), String(req.body.text || ''));
+  if (!items.length) throw new Error('The file is empty');
+  res.json({ added: items.length });
+}));
+api.put('/knowledge/:id', wrap((req, res) => {
+  const k = store.updateKnowledge(Number(req.params.id), req.body);
+  k ? res.json(k) : res.status(404).json({ error: 'Not found' });
+}));
+api.delete('/knowledge/:id', (req, res) => { store.deleteKnowledge(Number(req.params.id)); res.json({ ok: true }); });
+
+// ---------- settings ----------
+api.get('/settings', (_req, res) => res.json({
+  settings: getSettings(),
+  defaults: DEFAULTS,
+  providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, p]) => [k, { label: p.label, defaultModel: p.defaultModel, configured: providerConfigured(k) }])),
+}));
+api.put('/settings', (req, res) => { const s = updateSettings(req.body); emit('settings', s); res.json(s); });
+api.post('/settings/reset', (_req, res) => res.json(resetSettings()));
+api.get('/models', wrap(async (req, res) => res.json(await listModels(String(req.query.provider || getSettings().provider)))));
+
+// ---------- data & privacy ----------
+api.get('/export', (_req, res) => {
+  res.setHeader('content-disposition', `attachment; filename="whatsapp-agent-export-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json(store.exportAll());
+});
+api.post('/wipe', (req, res) => {
+  if (req.body.confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm' });
+  store.wipeAll({ keepKnowledge: !req.body.knowledge, keepSettings: !req.body.settings });
+  store.log('warn', 'All conversation data was wiped from the dashboard');
+  emit('wiped', {});
+  res.json({ ok: true });
+});
+api.get('/logs', (_req, res) => res.json(store.getLogs(300)));
+api.get('/stats', (_req, res) => res.json(store.getStats()));
+
+app.use('/api', api);
+
+// ---------- dashboard ----------
+app.use(express.static(path.join(config.root, 'public'), { index: 'index.html' }));
+app.get(/^\/(?!api|webhook).*/, (_req, res) => res.sendFile(path.join(config.root, 'public', 'index.html')));
