@@ -13,7 +13,7 @@ export async function slmAsk(question) {
   const key = config.keys.harishSlm;
   const url = config.harishSlmUrl;
   const q = String(question || '').trim();
-  if (!key || !url || !q) return null;
+  if (!config.harishSlmEnabled || !key || !url || !q) return null;
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {

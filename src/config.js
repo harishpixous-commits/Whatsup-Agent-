@@ -64,6 +64,8 @@ export const config = {
     harishSlm: process.env.HARISH_SLM_API_KEY || '',
   },
   harishSlmUrl: process.env.HARISH_SLM_API_URL || 'https://harish-slm-api.vercel.app/api/v1/ask',
+  // Harish SLM brain is wired but off unless explicitly enabled; flip with HARISH_SLM_ENABLED=true.
+  harishSlmEnabled: bool(process.env.HARISH_SLM_ENABLED, false),
   ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1',
   customBaseUrl: process.env.CUSTOM_BASE_URL || '',
 };

@@ -51,7 +51,7 @@ const extDb = path.join(data, 'shop.db');
 { const d = new DatabaseSync(extDb); d.exec("CREATE TABLE orders(id INTEGER, customer TEXT, status TEXT); INSERT INTO orders VALUES (101,'Ravi Kumar','Shipped'),(102,'Meena','Packed');"); d.close(); }
 const docs = path.join(data, 'docs'); fs.mkdirSync(docs); fs.writeFileSync(path.join(docs, 'faq.md'), '# Returns\nReturns are accepted within 7 days with the bill.\n');
 const app = spawn('node', ['--disable-warning=ExperimentalWarning', 'src/index.js'], {
-  env: { ...process.env, PORT: AP, DATA_DIR: data, ADMIN_PASSWORD: 'pw-test', WHATSAPP_WEB_ENABLED: 'false', CUSTOM_BASE_URL: `http://127.0.0.1:${MP}`, CLOUD_API_TOKEN: 't', CLOUD_PHONE_NUMBER_ID: '123', CLOUD_VERIFY_TOKEN: 'vt', CLOUD_APP_SECRET: 'sec', HARISH_SLM_API_KEY: 'test-key', HARISH_SLM_API_URL: `http://127.0.0.1:${SP}/ask` },
+  env: { ...process.env, PORT: AP, DATA_DIR: data, ADMIN_PASSWORD: 'pw-test', WHATSAPP_WEB_ENABLED: 'false', CUSTOM_BASE_URL: `http://127.0.0.1:${MP}`, CLOUD_API_TOKEN: 't', CLOUD_PHONE_NUMBER_ID: '123', CLOUD_VERIFY_TOKEN: 'vt', CLOUD_APP_SECRET: 'sec', HARISH_SLM_API_KEY: 'test-key', HARISH_SLM_API_URL: `http://127.0.0.1:${SP}/ask`, HARISH_SLM_ENABLED: 'true' },
   stdio: ['ignore', 'pipe', 'pipe'] });
 let out = ''; app.stdout.on('data', (d) => (out += d)); app.stderr.on('data', (d) => (out += d));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
