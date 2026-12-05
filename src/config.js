@@ -61,7 +61,9 @@ export const config = {
     gemini: process.env.GEMINI_API_KEY || '',
     openrouter: process.env.OPENROUTER_API_KEY || '',
     custom: process.env.CUSTOM_API_KEY || '',
+    harishSlm: process.env.HARISH_SLM_API_KEY || '',
   },
+  harishSlmUrl: process.env.HARISH_SLM_API_URL || 'https://harish-slm-api.vercel.app/api/v1/ask',
   ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1',
   customBaseUrl: process.env.CUSTOM_BASE_URL || '',
 };

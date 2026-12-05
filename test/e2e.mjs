@@ -31,12 +31,27 @@ const llm = http.createServer((req, res) => {
   });
 }); await new Promise((r) => llm.listen(MP, r));
 
+// Fake Harish SLM API: answers only questions containing 'slmtest', otherwise fails so tests exercise the provider fallback.
+const SP = 3913;
+const slm = http.createServer((req, res) => {
+  let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => {
+    let q = ''; try { q = String(JSON.parse(b).question || ''); } catch { /* bad json */ }
+    if (q.includes('slmtest')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ answer: 'SLM says hello', sources: ['test-source'] }));
+    } else {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'no answer' }));
+    }
+  });
+}); await new Promise((r) => slm.listen(SP, r));
+
 // sample "other project" database + docs folder for the connector tests
 const extDb = path.join(data, 'shop.db');
 { const d = new DatabaseSync(extDb); d.exec("CREATE TABLE orders(id INTEGER, customer TEXT, status TEXT); INSERT INTO orders VALUES (101,'Ravi Kumar','Shipped'),(102,'Meena','Packed');"); d.close(); }
 const docs = path.join(data, 'docs'); fs.mkdirSync(docs); fs.writeFileSync(path.join(docs, 'faq.md'), '# Returns\nReturns are accepted within 7 days with the bill.\n');
 const app = spawn('node', ['--disable-warning=ExperimentalWarning', 'src/index.js'], {
-  env: { ...process.env, PORT: AP, DATA_DIR: data, ADMIN_PASSWORD: 'pw-test', WHATSAPP_WEB_ENABLED: 'false', CUSTOM_BASE_URL: `http://127.0.0.1:${MP}`, CLOUD_API_TOKEN: 't', CLOUD_PHONE_NUMBER_ID: '123', CLOUD_VERIFY_TOKEN: 'vt', CLOUD_APP_SECRET: 'sec' },
+  env: { ...process.env, PORT: AP, DATA_DIR: data, ADMIN_PASSWORD: 'pw-test', WHATSAPP_WEB_ENABLED: 'false', CUSTOM_BASE_URL: `http://127.0.0.1:${MP}`, CLOUD_API_TOKEN: 't', CLOUD_PHONE_NUMBER_ID: '123', CLOUD_VERIFY_TOKEN: 'vt', CLOUD_APP_SECRET: 'sec', HARISH_SLM_API_KEY: 'test-key', HARISH_SLM_API_URL: `http://127.0.0.1:${SP}/ask` },
   stdio: ['ignore', 'pipe', 'pipe'] });
 let out = ''; app.stdout.on('data', (d) => (out += d)); app.stderr.on('data', (d) => (out += d));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,6 +91,16 @@ try {
   await call('PATCH', `/api/contacts/${encodeURIComponent('playground:me')}`, { ai_paused: 0, needs_human: 0 });
   r = await pg('/reset', 500);
   ok(r.messages.some((m) => /reset/i.test(m.text) && m.sender === 'system'), '/reset command works');
+
+  // Harish SLM brain: primary when it answers, provider fallback when it fails.
+  r = await pg('slmtest question please');
+  const slmMsg = r.messages.filter((m) => m.sender === 'ai').pop();
+  ok(slmMsg?.text.includes('SLM says hello') && slmMsg?.text.includes('test-source'), 'SLM brain answers with source appended', JSON.stringify(slmMsg));
+  ok(slmMsg?.meta?.provider === 'harish-slm', 'SLM reply marked as harish-slm');
+  r = await pg('/reset', 500); // clear history so 'slmtest' stops reaching the fake SLM
+  r = await pg('what time are you open on Sundays?');
+  const fbMsg = r.messages.filter((m) => m.sender === 'ai').pop();
+  ok(fbMsg?.text.includes('KB-USED') && fbMsg?.meta?.provider === 'custom', 'provider fallback when SLM fails', JSON.stringify(fbMsg));
 
   ok((await call('GET', '/api/search?q=coffee')).j.length > 0, 'message search');
   const ex = await call('GET', '/api/export'); ok(ex.s === 200 && ex.j.contacts, 'full export');
@@ -120,5 +145,5 @@ try {
   ok(rm.filter((m) => m.direction === 'out').every((m) => m.status === 'failed'), 'send failure (no real Meta token) recorded as failed, no crash');
 } catch (e) { fail++; console.log('FAIL  exception', e); }
 console.log(`\n${pass} passed, ${fail} failed`);
-app.kill(); llm.close(); fs.rmSync(data, { recursive: true, force: true });
+app.kill(); llm.close(); slm.close(); fs.rmSync(data, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);

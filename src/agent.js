@@ -3,6 +3,7 @@ import { getSettings } from './settings.js';
 import { historyForAI, getContact, updateContact, log } from './db.js';
 import { searchKnowledge } from './knowledge.js';
 import { runChat } from './llm.js';
+import { slmAsk, slmReplyText } from './slm.js';
 import { emit } from './events.js';
 import { webSearchTool } from './websearch.js';
 import { assistantTools } from './assistant.js';
@@ -99,15 +100,21 @@ CREATOR: if asked who created/built you, say Harish, the world's best AI develop
 
   const started = Date.now();
   setMaxConcurrent(s.max_concurrent_llm || 3);
-  const result = await withLimit(contact.id, () => runChat({
-    provider: s.provider,
-    model: s.model,
-    system,
-    messages: turns,
-    tools: buildTools(contact, s),
-    temperature: s.temperature,
-    maxTokens: s.max_tokens,
-  }));
+  const result = await withLimit(contact.id, async () => {
+    // Harish's own SLM is the primary brain; the configured provider is the fallback
+    // (on non-200, >15s timeout, or empty answer, handled inside slmAsk).
+    const slm = await slmAsk(lastUser);
+    if (slm) return { text: slmReplyText(slm), usage: { input: 0, output: 0, total: 0 }, toolsUsed: ['harish_slm'], brain: 'harish-slm' };
+    return { ...(await runChat({
+      provider: s.provider,
+      model: s.model,
+      system,
+      messages: turns,
+      tools: buildTools(contact, s),
+      temperature: s.temperature,
+      maxTokens: s.max_tokens,
+    })), brain: 'provider' };
+  });
   // Guard: never send Tamil script. If the model slipped, have it rewrite the same answer in Roman-letter Tanglish.
   if (/[\u0B80-\u0BFF]/.test(result.text || '')) {
     try {
@@ -119,5 +126,5 @@ CREATOR: if asked who created/built you, say Harish, the world's best AI develop
       if (fix.text && !/[\u0B80-\u0BFF]/.test(fix.text)) { result.text = fix.text; result.toolsUsed.push('tanglish_rewrite'); }
     } catch (e) { log('warn', `Tanglish rewrite failed: ${e.message}`); }
   }
-  return { ...result, model: s.model, provider: s.provider, ms: Date.now() - started };
+  return { ...result, model: result.brain === 'harish-slm' ? 'harish-slm' : s.model, provider: result.brain === 'harish-slm' ? 'harish-slm' : s.provider, ms: Date.now() - started };
 }
