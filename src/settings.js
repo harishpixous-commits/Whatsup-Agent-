@@ -61,6 +61,7 @@ export const DEFAULTS = {
 
   ai_enabled: true,
   access_mode: 'everyone',          // everyone | allowlist | self (only my own chat)
+  ignored_numbers: '16508702892',   // fully ignored: no chat row, no message log, no reply, no AI pause (space/comma separated)
   self_chat_enabled: true,          // chat with the bot in your own "Message yourself" chat
   reply_in_groups: false,
   group_trigger: '',                // word that must appear in a group message (empty = only when @mentioned)

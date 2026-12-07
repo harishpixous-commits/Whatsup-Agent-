@@ -36,7 +36,19 @@ function neverReply(contact) {
   return [...NEVER_REPLY, ...extra].some((n) => digits.endsWith(n));
 }
 
+/** Numbers on the ignored_numbers setting are dropped silently: no chat row, no message log, no reply, no AI pause. */
+export function isIgnoredNumber(...ids) {
+  let list = [];
+  try { list = String(getSettings().ignored_numbers ?? '').split(/[\s,]+/).map((x) => x.replace(/\D/g, '')).filter(Boolean); } catch { /* ignore */ }
+  if (!list.length) return false;
+  return ids.some((id) => {
+    const d = String(id || '').replace(/\D/g, '');
+    return d && list.some((n) => d.endsWith(n));
+  });
+}
+
 export async function handleIncoming(m) {
+  if (isIgnoredNumber(m.phone, m.chatId, m.contactId)) return; // ignored number: leave no trace
   const s = getSettings();
   const { contact, isNew } = upsertContact({ id: m.contactId, channel: m.channel, chatId: m.chatId, phone: m.phone, name: m.name, isGroup: m.isGroup });
   const msg = addMessage({ contactId: contact.id, direction: 'in', sender: 'user', senderName: m.senderName || '', type: m.type || 'text', text: m.text, waId: m.waId || '', status: 'received' });
@@ -218,6 +230,7 @@ export function noteHumanReply(contactId) {
 
 /** A message you typed on your own phone to someone (not via the bot). */
 export function recordPhoneReply({ contactId, channel, chatId, phone, name, isGroup, text, type, waId }) {
+  if (isIgnoredNumber(phone, chatId, contactId)) return; // ignored number: leave no trace
   upsertContact({ id: contactId, channel, chatId, phone, name, isGroup });
   const msg = addMessage({ contactId, direction: 'out', sender: 'human', type, text, waId, status: 'sent', meta: { via: 'phone' } });
   emit('message', msg);

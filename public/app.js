@@ -608,6 +608,7 @@ const SETTINGS_SCHEMA = [
     ['ai_enabled', 'bool', 'AI auto-reply', 'Master switch. Off = messages are only saved.'],
     ['access_mode', 'select', 'Reply mode', 'Everyone = any number (guest role only). Allow-list = only numbers you switch on in Chats, Details (each with a role). Only me = just your own chat. The allow-list is kept when you switch.', { options: [['everyone', '1. Everyone (guest rules)'], ['allowlist', '2. Only allow-listed numbers'], ['self', '3. Only me (off for others)']] }],
     ['self_chat_enabled', 'bool', 'Chat in “Message yourself”', 'Talk to your own AI in your self-chat — great when you have one phone.'],
+    ['ignored_numbers', 'text', 'Ignored numbers', 'These numbers are completely ignored: no chat row, no message logging, no AI reply, no pause when you message them. Space or comma separated. The Instinct system number 16508702892 is ignored by default; remove it only if you know why.'],
     ['reply_in_groups', 'bool', 'Reply in groups', 'Only when @mentioned or the trigger word is used.'],
     ['group_trigger', 'text', 'Group trigger word', 'e.g. “bot” or “@ai”. Empty = only when @mentioned.'],
     ['build_mode_enabled', 'bool', 'Build mode (admin chat)', 'Owner can ask the bot to write small pages/scripts. Saved for review only, never run or deployed.'],

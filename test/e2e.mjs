@@ -191,6 +191,26 @@ try {
   const rm = (await call('GET', `/api/contacts/${encodeURIComponent('cloud:919999900000')}/messages`)).j;
   ok(rm.some((m) => m.direction === 'in') && rm.some((m) => m.direction === 'out'), 'AI replied to cloud message (send attempted)');
   ok(rm.filter((m) => m.direction === 'out').every((m) => m.status === 'failed'), 'send failure (no real Meta token) recorded as failed, no crash');
+
+  // Ignored numbers: default list contains the Instinct system number; messages from it leave no trace.
+  const setgs = (await call('GET', '/api/settings')).j.settings;
+  ok(String(setgs.ignored_numbers || '').includes('16508702892'), 'ignored_numbers defaults to the Instinct system number', JSON.stringify(setgs.ignored_numbers));
+  const igPayload = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ wa_id: '16508702892', profile: { name: 'System' } }], messages: [{ id: 'm9', from: '16508702892', type: 'text', text: { body: 'system ping' } }] } }] }] });
+  const igSig = 'sha256=' + crypto.createHmac('sha256', 'sec').update(igPayload).digest('hex');
+  const ig = await fetch(`${base}/webhook/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': igSig }, body: igPayload });
+  await sleep(500);
+  ok(ig.status === 200, 'webhook accepted the ignored-number message');
+  const cs2 = (await call('GET', '/api/contacts')).j;
+  ok(!cs2.some((c) => String(c.id).includes('16508702892')), 'ignored number: no chat row created', JSON.stringify(cs2.map((c) => c.id)));
+  const srch = (await call('GET', '/api/search?q=system%20ping')).j;
+  ok(!srch.some((m) => String(m.text || '').includes('system ping')), 'ignored number: no message logged');
+  // custom ignore entry works too
+  await call('PUT', '/api/settings', { ignored_numbers: '16508702892 919999911111' });
+  const ig2Payload = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ wa_id: '919999911111', profile: { name: 'Ignored Two' } }], messages: [{ id: 'm10', from: '919999911111', type: 'text', text: { body: 'should vanish' } }] } }] }] });
+  const ig2Sig = 'sha256=' + crypto.createHmac('sha256', 'sec').update(ig2Payload).digest('hex');
+  await fetch(`${base}/webhook/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': ig2Sig }, body: ig2Payload });
+  await sleep(500);
+  ok(!(await call('GET', '/api/contacts')).j.some((c) => String(c.id).includes('919999911111')), 'custom ignored number also fully ignored');
 } catch (e) { fail++; console.log('FAIL  exception', e); }
 console.log(`\n${pass} passed, ${fail} failed`);
 app.kill(); llm.close(); slm.close(); fs.rmSync(data, { recursive: true, force: true });
