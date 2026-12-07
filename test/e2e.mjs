@@ -119,6 +119,12 @@ try {
   ok(a1.s === 200 && a1.j.status === 'sent' && a1.j.delivered_to.includes('playground:me'), 'alert delivered to routed self chat', JSON.stringify(a1.j));
   const a2 = await call('POST', '/api/alerts', { project: 'home_cam', type: 'camera_person', template: 'camera_person', values: { camera: 'Front door', reason: 'person detected' }, to: 'self' }, K);
   ok(a2.j.deduped === true, 'duplicate alert suppressed by dedupe');
+  const a2b = await call('POST', '/api/alerts', { project: 'home_cam', type: 'camera_person', template: 'camera_person', values: { camera: 'Front door', reason: 'person still there' }, to: 'self' }, K);
+  ok(a2b.j.deduped === true, 'same camera deduped even when message text differs (per-camera dedupe)', JSON.stringify(a2b.j));
+  const a2c = await call('POST', '/api/alerts', { project: 'home_cam', type: 'camera_person', template: 'camera_person', values: { camera: 'Side gate', reason: 'person detected' }, to: 'self' }, K);
+  ok(a2c.j.status === 'sent', 'different camera is NOT deduped', JSON.stringify(a2c.j));
+  const a2d = await call('POST', '/api/alerts', { project: 'home_cam', type: 'camera_person', template: 'camera_person', values: { camera: 'Front door', reason: 'person detected' }, record_only: true }, K);
+  ok(a2d.s === 200 && a2d.j.status === 'recorded' && a2d.j.deduped !== true, 'record_only records without sending or deduping', JSON.stringify(a2d.j));
   const a3 = await call('POST', '/api/alerts', { project: 'home_cam', template: 'nope' }, K);
   ok(a3.s === 400, 'unknown template rejected');
   // multipart with screenshot + video

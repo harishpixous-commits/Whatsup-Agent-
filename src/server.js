@@ -224,6 +224,7 @@ api.post('/alerts', wrap(async (req, res) => {
     const result = await sendAlert({
       project: body.project, type: body.type, templateName: body.template, values,
       text: body.text, media, to: body.to, apiKey: req.apiKey?.name || '',
+      recordOnly: body.record_only === true || body.record_only === 'true' || body.record_only === '1',
     });
     req.apiNote = `${result.status}${result.deduped ? ' (dedupe)' : ''}`;
     res.json(result);

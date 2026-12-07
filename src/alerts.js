@@ -84,11 +84,14 @@ export function dedupeWindowSec() {
   const s = Number(getSettings().alert_dedupe_seconds);
   return Number.isFinite(s) && s >= 0 ? s : 300;
 }
-function makeDedupeKey(project, type, text) {
-  return crypto.createHash('sha1').update(`${project}|${type}|${text}`).digest('hex');
+function makeDedupeKey(project, type, text, camera) {
+  // Camera alerts: dedupe per camera, not per rendered text — the {time} placeholder
+  // would make every minute's alert a new key and the window would never suppress repeats.
+  const basis = camera ? `${project}|${type}|cam:${camera}` : `${project}|${type}|${text}`;
+  return crypto.createHash('sha1').update(basis).digest('hex');
 }
-function isDuplicate(key) {
-  const win = dedupeWindowSec() * 1000;
+function isDuplicate(key, windowSec) {
+  const win = (windowSec ?? dedupeWindowSec()) * 1000;
   if (!win) return false;
   const t = recent.get(key);
   if (t && now() - t < win) return true;
@@ -122,7 +125,7 @@ function resolveTargets({ to, project, type }) {
   try { routes = JSON.parse(getSettings().alert_routes || '{}'); } catch { throw new Error('alert_routes setting is not valid JSON'); }
   const r = routes[project] || {};
   const rule = r[type] || r['*'] || { to: ['self'] };
-  return { requested: rule.to || ['self'], routed: true };
+  return { requested: rule.to || ['self'], routed: true, dedupeSeconds: Number.isFinite(+rule.dedupe_seconds) ? +rule.dedupe_seconds : null };
 }
 function contactsFor(target, all) {
   if (target === 'self') return all.filter((c) => /self chat/i.test(c.name || ''));
@@ -163,7 +166,7 @@ async function attemptAll(targets, text, media, meta) {
  * Send an alert. Returns { ok, deduped?, delivered_to, skipped, status, note }.
  * media: [{ kind: 'image'|'video', buf: Buffer, filename, mimetype }]
  */
-export async function sendAlert({ project = '', type = '', templateName = '', values = {}, text = '', media = [], to = null, apiKey = '' }) {
+export async function sendAlert({ project = '', type = '', templateName = '', values = {}, text = '', media = [], to = null, apiKey = '', recordOnly = false }) {
   project = String(project || '').slice(0, 60);
   type = String(type || templateName || '').slice(0, 60);
 
@@ -176,20 +179,30 @@ export async function sendAlert({ project = '', type = '', templateName = '', va
   }
   if (!body) throw new Error('Send "text", or "template" + optional "values"');
 
+  const mediaInfo0 = media.map((m) => ({ kind: m.kind, filename: m.filename || '', bytes: m.buf?.length || 0 }));
+
+  // record_only: keep the evidence in history/gallery, never touch WhatsApp
+  if (recordOnly) {
+    const id = record({ project, type, template: templateName, text: body, targets: [], media: mediaInfo0, status: 'recorded', note: 'record only (no WhatsApp send)', apiKey, dedupeKey: '' });
+    return { ok: true, recorded: true, delivered_to: [], skipped: [], status: 'recorded', alert_id: id };
+  }
+
   // 2. recipients
   const all = store.listContacts({ search: '', filter: 'all' });
-  const { requested } = resolveTargets({ to, project, type });
+  const { requested, dedupeSeconds } = resolveTargets({ to, project, type });
   const contacts = [], skipped = [];
   for (const t of requested) {
     const list = contactsFor(t, all);
     if (!list.length) skipped.push(t); else contacts.push(...list);
   }
-  const mediaInfo = media.map((m) => ({ kind: m.kind, filename: m.filename || '', bytes: m.buf?.length || 0 }));
+  const mediaInfo = mediaInfo0;
 
-  // 3. dedupe: same project+type+text inside the window is recorded but not re-sent
-  const dedupeKey = makeDedupeKey(project, type, body);
-  if (isDuplicate(dedupeKey)) {
-    record({ project, type, template: templateName, text: body, targets: requested, media: mediaInfo, status: 'deduped', note: `suppressed, same alert within ${dedupeWindowSec()}s`, apiKey, dedupeKey });
+  // 3. dedupe: same camera (or same text) inside the window is recorded but not re-sent
+  const camera = values && values.camera ? String(values.camera).slice(0, 80) : '';
+  const dedupeKey = makeDedupeKey(project, type, body, camera);
+  const win = dedupeSeconds ?? dedupeWindowSec();
+  if (isDuplicate(dedupeKey, win)) {
+    record({ project, type, template: templateName, text: body, targets: requested, media: mediaInfo, status: 'deduped', note: `suppressed, same ${camera ? 'camera' : 'alert'} within ${win}s`, apiKey, dedupeKey });
     return { ok: true, deduped: true, delivered_to: [], skipped: requested, status: 'deduped' };
   }
 

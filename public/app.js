@@ -612,8 +612,8 @@ const SETTINGS_SCHEMA = [
     ['group_trigger', 'text', 'Group trigger word', 'e.g. “bot” or “@ai”. Empty = only when @mentioned.'],
     ['build_mode_enabled', 'bool', 'Build mode (admin chat)', 'Owner can ask the bot to write small pages/scripts. Saved for review only, never run or deployed.'],
     ['max_concurrent_llm', 'number', 'Max simultaneous AI calls (all chats)', 'Fair queue: every chat gets its turn, replies stay in their own chat.', { min: 1, max: 10 }],
-    ['alert_routes', 'text', 'Alert routing (JSON)', 'Per project and alert type: {"project":{"type":{"to":["self","91XXXXXXXXXX","role:admin"]},"*":{"to":[...]}}}. Only self or allow-listed numbers receive alerts.'],
-    ['alert_dedupe_seconds', 'number', 'Alert dedupe window (seconds)', 'The same project + type + message inside this window is logged but not re-sent. 0 = send every time.', { min: 0, max: 86400 }],
+    ['alert_routes', 'text', 'Alert routing (JSON)', 'Per project and alert type: {"project":{"type":{"to":["self","91XXXXXXXXXX"],"dedupe_seconds":600},"*":{"to":[...]}}}. Only self or allow-listed numbers receive alerts. dedupe_seconds overrides the global window for that type.'],
+    ['alert_dedupe_seconds', 'number', 'Alert dedupe window (seconds)', 'The same camera (or the same project + type + message) inside this window is logged but not re-sent. 0 = send every time.', { min: 0, max: 86400 }],
     ['max_replies_per_day', 'number', 'Max AI replies per contact per day', '0 = unlimited. Protects your API bill.', { min: 0 }],
   ] },
   { title: '💬 Behaviour', fields: [

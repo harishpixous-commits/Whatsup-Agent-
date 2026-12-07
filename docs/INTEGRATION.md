@@ -51,6 +51,7 @@ Multipart form (with media): same fields as form fields, plus files:
 - `video` — a short clip (mp4, max 25 MB), shown as a video
 
 `text` can replace `template`+`values` for a raw message. `type` defaults to the template name.
+Add `"record_only": true` to store the alert (and media) in the history/gallery without sending anything to WhatsApp.
 
 **Response** `200`:
 
@@ -58,8 +59,14 @@ Multipart form (with media): same fields as form fields, plus files:
 { "ok": true, "delivered_to": ["wa:91…@s.whatsapp.net"], "skipped": [], "status": "sent", "alert_id": 42 }
 ```
 
-- `"status": "deduped"` — the same project + type + message was already sent inside the dedupe window
-  (default 300 s, Settings → Alert dedupe window). It is logged in history, not re-sent.
+- `"status": "deduped"` — a repeat alert was suppressed inside the dedupe window. It is logged
+  in history, not re-sent. Camera alerts (any alert whose `values` include `camera`) dedupe
+  **per camera**: the same camera cannot spam WhatsApp even if the message text differs
+  (e.g. a `{time}` placeholder) or the calling app has no cooldown of its own. Other alerts
+  dedupe on project + type + message text. Window: default 300 s (Settings → Alert dedupe
+  window), overridable per alert type with `"dedupe_seconds"` in Alert routing.
+- `"status": "recorded"` — sent with `record_only: true`: the evidence is stored in the alert
+  history/gallery but **nothing is sent to WhatsApp**. Use it for live dashboard thumbnails.
 - `"status": "partial"` — some recipients failed; the bot retries them in the background (15 s and 60 s).
 - `403` — no allowed recipient. `401` — bad/missing key. `429` — rate limit. `400` — bad body.
 
