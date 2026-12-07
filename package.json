@@ -4,6 +4,7 @@
   "description": "WhatsApp AI agent with admin dashboard",
   "main": "src/index.js",
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "start": "node --disable-warning=ExperimentalWarning src/index.js",
     "test": "node test/e2e.mjs",
     "dev": "node --disable-warning=ExperimentalWarning --watch src/index.js"

@@ -499,6 +499,7 @@ let atItems = [];
 const loadAlerts = safe(async () => {
   const [{ templates }, { alerts }] = await Promise.all([api('/alerts/templates'), api('/alerts/history?limit=50')]);
   atItems = templates;
+  loadKeys();
   $('#atList').innerHTML = templates.length ? templates.map((t) => `
     <div class="kb" data-name="${esc(t.name)}">
       <div class="head"><b>${esc(t.name)}</b> <span class="muted small">${t.placeholders.length ? 'placeholders: ' + t.placeholders.map((p) => `{${esc(p)}}`).join(' ') : 'no placeholders'}</span>
@@ -543,6 +544,51 @@ $('#atList').addEventListener('click', safe(async (e) => {
     const r = await api('/alerts/preview', { method: 'POST', body: { template: name, values } });
     modal(`<h2>Preview: ${esc(name)}</h2><div class="content" style="white-space:pre-wrap">${esc(r.rendered)}</div><div class="actions"><button class="btn primary" data-close>Close</button></div>`);
   }
+}));
+
+// ---------------- integration keys ----------------
+let akItems = [];
+const loadKeys = safe(async () => {
+  const { keys, scopes } = await api('/api-keys');
+  akItems = keys; window._akScopes = scopes;
+  $('#akList').innerHTML = keys.length ? keys.map((k) => `
+    <div class="kb ${k.enabled ? '' : 'off'}" data-id="${k.id}">
+      <div class="head"><b>${esc(k.name)}</b> <span class="muted small">${esc(k.prefix)}… · ${esc(k.scopes)} · ${k.rate_per_min}/min</span>
+        <div class="row gap">
+          <label class="switch" title="Enabled"><input type="checkbox" data-act="toggle" ${k.enabled ? 'checked' : ''}/><span></span></label>
+          <button class="btn ghost small" data-act="del">Delete</button>
+        </div></div>
+      <div class="content muted small">created ${new Date(k.created_at).toLocaleDateString()}${k.last_used_at ? ' · last used ' + new Date(k.last_used_at).toLocaleString() : ' · never used'}</div>
+    </div>`).join('') : '<div class="card muted">No keys yet. Create one per project, e.g. “home_cam” with only the “alert” scope.</div>';
+});
+$('#akAdd').addEventListener('click', () => {
+  const scopes = window._akScopes || ['alert', 'ask', 'send', 'status'];
+  modal(`
+    <h2>New integration key</h2>
+    <input id="akName" placeholder="project name, e.g. home_cam (lowercase)" />
+    <div class="row gap" style="flex-wrap:wrap;margin:8px 0">${scopes.map((s) => `<label class="row gap small"><input type="checkbox" class="akScope" value="${s}" ${s === 'alert' ? 'checked' : ''}/> ${s}</label>`).join('')}</div>
+    <input id="akRate" type="number" value="30" min="1" max="600" placeholder="requests per minute" />
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="akSave">Create</button></div>`,
+  (el, close) => {
+    $('#akSave', el).addEventListener('click', safe(async () => {
+      const body = { name: $('#akName', el).value.trim(), scopes: $$('.akScope', el).filter((c) => c.checked).map((c) => c.value), rate_per_min: Number($('#akRate', el).value) || 30 };
+      const r = await api('/api-keys', { method: 'POST', body });
+      close();
+      modal(`<h2>Key created — copy it now</h2><p class="muted">It is shown only once. Put it in the project's config, never in code you share.</p><input readonly value="${esc(r.key)}" onclick="this.select()" style="font-family:monospace"/><div class="actions"><button class="btn primary" data-close>Done</button></div>`);
+      loadKeys();
+    }));
+  });
+});
+$('#akList').addEventListener('click', safe(async (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act; if (act !== 'del') return;
+  const id = e.target.closest('.kb').dataset.id;
+  const k = akItems.find((x) => x.id === Number(id));
+  if (confirm(`Delete key “${k.name}”? Projects using it stop working.`)) { await api(`/api-keys/${id}`, { method: 'DELETE' }); loadKeys(); }
+}));
+$('#akList').addEventListener('change', safe(async (e) => {
+  if (e.target.dataset.act !== 'toggle') return;
+  const id = e.target.closest('.kb').dataset.id;
+  await api(`/api-keys/${id}`, { method: 'PUT', body: { enabled: e.target.checked } }); loadKeys();
 }));
 
 // ---------------- settings ----------------

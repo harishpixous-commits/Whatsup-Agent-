@@ -140,6 +140,9 @@
         <p class="muted">Preconfigured messages for alerts from your other projects (camera, orders, errors). A project calls <code>POST /api/alerts</code> with its template name and values; the bot fills the {placeholders} and WhatsApps the message plus any screenshot/video to the routed numbers. See docs/INTEGRATION.md for the full contract and a copy-paste example.</p>
         <h2>Templates</h2>
         <div id="atList" class="kb-list"></div>
+        <h2 style="margin-top:18px">Integration keys <button id="akAdd" class="btn primary small" style="margin-left:8px">＋ New key</button></h2>
+        <p class="muted">Each project gets its own key (header <code>x-api-key</code>) with only the scopes it needs: <b>alert</b> = raise alerts, <b>ask</b> = ask the AI, <b>send</b> = send messages, <b>status</b> = read bot status. The full key is shown once when created.</p>
+        <div id="akList" class="kb-list"></div>
         <h2 style="margin-top:18px">Recent alerts</h2>
         <div id="ahList" class="kb-list"></div>
       </section>

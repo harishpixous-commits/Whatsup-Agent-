@@ -9,7 +9,7 @@ your project ──HTTP──▶ bot  POST /api/alerts ──▶ WhatsApp (templ
 
 ## 1. One-time setup
 
-1. **Create an integration key.** Dashboard → API keys (or use the env `INTEGRATION_API_KEY`).
+1. **Create an integration key.** Dashboard → Alerts → Integration keys → New key (or use the env `INTEGRATION_API_KEY`).
    A key has scopes: `alert` (POST /api/alerts), `ask`, `send`, `status`. Keys are rate-limited per minute.
 2. **Create a template per alert type.** Dashboard → Alerts → Add template, e.g.
    - name: `camera_person`

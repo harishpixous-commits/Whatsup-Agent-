@@ -9,27 +9,36 @@ Chat with your own AI agent on WhatsApp, with a web dashboard where you control 
 ## 🇮🇳 Tamil quick start (Tanglish)
 
 1. **Node.js install pannunga** (version 22.13 or above — LTS 24 best) → https://nodejs.org
-2. Indha folder-la terminal open panni:
-   ```bash
-   npm install
-   cp .env.example .env
-   ```
-3. `.env` file open panni:
-   - `ADMIN_PASSWORD` = unga dashboard password
-   - Oru AI key podunga. **Free-a venumna `GROQ_API_KEY`** (https://console.groq.com/keys) or `GEMINI_API_KEY` (https://aistudio.google.com/apikey)
-4. Start pannunga:
-   ```bash
-   npm start
-   ```
-5. Browser-la **http://localhost:3000** open pannunga → password podunga.
-6. Overview page-la **QR code** varum. Phone-la **WhatsApp → Settings → Linked devices → Link a device** → QR scan pannunga. ✅
-7. **Chat panna:**
+2. Indha folder-la:
+   - **Windows:** `start.bat` double-click pannunga (athuvé setup + start)
+   - **Mac/Linux:** `./start.sh`
+   - Illa manual-a: `npm run setup` pin `npm start`
+3. Setup unga **admin password + integration key** generate panni `.env` la pottu kaatum. Oru AI key mattum neenga podanum: **free-a `GROQ_API_KEY`** (https://console.groq.com/keys) — `.env` open panni paste pannunga.
+4. Browser-la **http://localhost:3000** open pannunga → admin password podunga.
+5. **WhatsApp link panna (2 vazhi):**
+   - **Phone code (easy):** Overview page-la phone number podunga (example: 91XXXXXXXXXX) → oru code varum → phone-la **WhatsApp → Settings → Linked devices → Link a device → "Link with phone number instead"** → code type pannunga. ✅
+   - **QR code:** Overview page-la QR varum → **WhatsApp → Settings → Linked devices → Link a device** → scan.
+6. **Chat panna:**
    - Unga number-ku yaaravadhu message anuppina → AI auto-a reply pannum.
    - **Oru phone mattum irundha?** WhatsApp-la unga own **"Message yourself"** chat-la type pannunga → AI anga reply pannum.
    - Dashboard-la **Test chat** la kooda try pannalam.
-8. Neenga phone-la reply pannina, andha chat-ku AI 30 nimisham amaidhiya irukkum (human takeover). Settings-la maathalam.
+7. Neenga phone-la reply pannina, andha chat-ku AI 30 nimisham amaidhiya irukkum (human takeover). Settings-la maathalam.
 
 Unga business details (timings, price list, FAQ) ellam **Knowledge** page-la podunga. AI adha use panni correct-a answer pannum.
+
+### 🔔 Unga vera projects-lendhu WhatsApp alerts (camera, orders, errors)
+
+Vera project-lendhu message + photo + video WhatsApp-ku anuppalam — camera alerts, puthu order, error alarm ellam:
+
+1. **Template podunga:** Dashboard → **Alerts** → Add template. Example name `camera_person`, text: `Camera {camera}: person detected at {time} — {reason}`.
+2. **Key podunga:** Dashboard → **Alerts** → Integration keys → New key (scope: `alert`). Key oru thadava mattum kaatum — copy pannunga.
+3. **Project-la irundhu call:** `POST http://localhost:3000/api/alerts`, header `x-api-key: UNGA_KEY`. Copy-paste example: `examples/camera-alert.js`. Full guide (Node SDK, Python, curl): **docs/INTEGRATION.md**.
+4. Alert unga WhatsApp-ku varum (yaarukku anuppanum nu Settings → **Alert routing** la maathalam). Same alert repeat-a vantha dedupe pannum; send fail aana auto retry; history ellam Alerts page-la theriyum.
+
+**Local test (project illaama verify panna):**
+```bash
+WA_AGENT_KEY=unga_key node examples/camera-alert.js
+```
 
 ---
 
@@ -50,6 +59,7 @@ Unga business details (timings, price list, FAQ) ellam **Knowledge** page-la pod
 | **Your data** | Everything is stored in one local SQLite file. You can search all messages, export everything (JSON) or one chat (TXT/JSON), delete a contact or all data, and auto-delete messages after N days. |
 | **Live dashboard** | Chats update in real time. It shows typing, read receipts, model, tokens and tools used per reply, plus an activity log and 14-day stats. Works on mobile. |
 | **Test chat** | Try your prompt and knowledge without touching WhatsApp. |
+| **Project alerts** | Any project (camera, shop, server) raises WhatsApp alerts with a preconfigured template + photo + video clip. Per-alert-type templates, per-project routing, dedupe, auto-retry, full history. One-file SDK + docs for easy integration. |
 
 ## 🧭 Dashboard pages
 
@@ -57,6 +67,7 @@ Unga business details (timings, price list, FAQ) ellam **Knowledge** page-la pod
 - **Chats**: all conversations. Reply as yourself, toggle AI per chat, edit memory, block, export, delete. Use **＋** to message a new number.
 - **Test chat**: a playground that uses your real settings
 - **Knowledge**: add, edit, enable/disable and import business info
+- **Alerts**: alert templates with {placeholders}, integration keys per project, and the full alert history
 - **Settings**: provider, model, personality (system prompt), who gets replies, groups, delays, limits, skills
 - **Data & privacy**: export, retention, search all messages, wipe
 - **Activity log**: everything the agent did and any errors
@@ -112,11 +123,16 @@ src/
   pipeline.js         incoming message flow: rules → batching → AI → send
   agent.js            builds the prompt (personality, memory, knowledge) + tools
   llm.js              AI providers (OpenAI-compatible, Claude, demo) + voice transcription
+  alerts.js           project alerts: templates, routing, dedupe, retry, media, history
+  apikeys.js          per-project integration keys (scopes, rate limits, call logs)
   knowledge.js        knowledge search (BM25) + file import
   db.js               SQLite storage (contacts, messages, knowledge, settings, logs)
   settings.js         all dashboard-editable settings and defaults
-  channels/baileys.js WhatsApp Web (QR) channel
+  channels/baileys.js WhatsApp Web (QR / phone code) channel
   channels/cloud.js   Official Cloud API channel
+sdk/                  one-file integration client for other projects (Node 18+)
+examples/             copy-paste alert example for your projects
+scripts/setup.mjs     one-command setup (Windows/Mac/Linux)
 public/               dashboard (plain HTML/CSS/JS, no build step)
 data/                 created on first run: database + WhatsApp login
 ```
@@ -127,7 +143,7 @@ data/                 created on first run: database + WhatsApp login
 - **AI replies with “Demo mode”**: no AI key is set. Add one to `.env`, restart, and pick the provider in Settings.
 - **The model doesn't support tools** (some small Ollama models): turn off Settings → Skills → *Allow tools*.
 - **The AI doesn't reply to someone**: open the chat. The small note under their message says why (paused, blocked, not on allow list, group without mention…).
-- **Run the self-test**: `npm test` starts a fake AI server and checks login, knowledge, memory, handoff, /reset, search, export and the Cloud API webhook (no keys needed).
+- **Run the self-test**: `npm test` starts a fake AI server and checks login, knowledge, memory, handoff, /reset, search, export, the Cloud API webhook and the full alert flow (templates, routing, dedupe, media, history, SDK) — 45 checks, no keys needed.
 - **Forgot the password**: set `ADMIN_PASSWORD` in `.env` and restart.
 
 Inspired by [csr1010/whatsapp-ai-agent-sdk](https://github.com/csr1010/whatsapp-ai-agent-sdk) and [lucasboscatti/Whatsapp-Langgraph-Agent-Integration](https://github.com/lucasboscatti/Whatsapp-Langgraph-Agent-Integration). MIT licensed.

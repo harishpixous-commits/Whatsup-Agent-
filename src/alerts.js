@@ -141,11 +141,16 @@ async function deliverTo(contact, text, media, meta) {
   } catch (e) { out.error = e.message; }
   const ch = getChannel(contact.channel);
   for (const m of media) {
+    const stored = store.addMessage({ contactId: contact.id, direction: 'out', sender: 'ai', type: m.kind, text: `[${m.kind}] ${m.filename || ''}`.trim(), status: 'sending', meta });
     try {
       if (!ch?.sendMedia) throw new Error(`channel "${contact.channel}" cannot send media`);
-      await ch.sendMedia(contact.chat_id, m.kind, m.buf, '', m.mimetype);
+      const res = await ch.sendMedia(contact.chat_id, m.kind, m.buf, '', m.mimetype);
+      store.updateMessage(stored.id, { status: 'sent', wa_id: res?.id || '' });
       out.media.push(m.kind);
-    } catch (e) { out.error = out.error || e.message; }
+    } catch (e) {
+      store.updateMessage(stored.id, { status: 'failed', meta: { ...meta, error: e.message } });
+      out.error = out.error || e.message;
+    }
   }
   return out;
 }
