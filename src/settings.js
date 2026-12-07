@@ -83,6 +83,7 @@ export const DEFAULTS = {
   build_mode_enabled: true,         // admin chat can ask the bot to write small files; saved for review only, never run or deployed
   max_concurrent_llm: 3,            // global limit of simultaneous AI calls (fair queue across chats)
   alert_routes: '{"example_project":{"camera_motion":{"to":["self"]},"*":{"to":["self"]}}}',
+  alert_dedupe_seconds: 300,      // same project+type+message inside this window is logged but not re-sent (0 = off)
   max_replies_per_day: 0,           // per contact, 0 = unlimited
 
   memory_enabled: true,             // AI can save facts about a contact

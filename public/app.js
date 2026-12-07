@@ -149,7 +149,7 @@ function go(page) {
   $$('.page').forEach((p) => p.classList.toggle('hidden', p.id !== `page-${page}`));
   history.replaceState(null, '', `#${page}`);
   $('#details').classList.add('hidden');
-  ({ overview: loadOverview, chats: loadContacts, playground: loadPlayground, knowledge: loadKnowledge, connectors: loadConnectors, settings: loadSettings, data: loadData, logs: loadLogs })[page]?.();
+  ({ overview: loadOverview, chats: loadContacts, playground: loadPlayground, knowledge: loadKnowledge, connectors: loadConnectors, alerts: loadAlerts, settings: loadSettings, data: loadData, logs: loadLogs })[page]?.();
 }
 $('#nav').addEventListener('click', (e) => { const a = e.target.closest('a[data-page]'); if (a) go(a.dataset.page); });
 document.addEventListener('click', (e) => { const a = e.target.closest('[data-goto]'); if (a) { e.preventDefault(); go(a.dataset.goto); } });
@@ -494,6 +494,57 @@ $('#kbFile').addEventListener('change', safe(async (e) => {
   e.target.value = ''; toast(`Imported ${total} entries`); loadKnowledge();
 }));
 
+// ---------------- alerts ----------------
+let atItems = [];
+const loadAlerts = safe(async () => {
+  const [{ templates }, { alerts }] = await Promise.all([api('/alerts/templates'), api('/alerts/history?limit=50')]);
+  atItems = templates;
+  $('#atList').innerHTML = templates.length ? templates.map((t) => `
+    <div class="kb" data-name="${esc(t.name)}">
+      <div class="head"><b>${esc(t.name)}</b> <span class="muted small">${t.placeholders.length ? 'placeholders: ' + t.placeholders.map((p) => `{${esc(p)}}`).join(' ') : 'no placeholders'}</span>
+        <div class="row gap">
+          <button class="btn ghost small" data-act="preview">Preview</button>
+          <button class="btn ghost small" data-act="edit">Edit</button>
+          <button class="btn ghost small" data-act="del">Delete</button>
+        </div></div>
+      <div class="content">${esc(t.text)}</div>
+    </div>`).join('') : `<div class="card muted">No templates yet. Add one per alert type, e.g. <b>camera_person</b>: “Camera {camera}: person detected at {time} — {reason}”.</div>`;
+  $('#ahList').innerHTML = alerts.length ? alerts.map((a) => `
+    <div class="kb ${a.status === 'failed' ? 'off' : ''}">
+      <div class="head"><b>${esc(a.project || '—')} · ${esc(a.type || '—')}</b> <span class="muted small">${new Date(a.ts).toLocaleString()} · ${esc(a.status)}${a.media.length ? ' · ' + a.media.map((m) => m.kind).join('+') : ''}${a.note ? ' · ' + esc(a.note) : ''}</span></div>
+      <div class="content">${esc(a.text)}<br><span class="muted small">to: ${esc(a.targets.join(', ') || '—')}</span></div>
+    </div>`).join('') : '<div class="card muted">No alerts sent yet.</div>';
+});
+function atEditor(t = { name: '', text: '' }) {
+  modal(`
+    <h2>${t.name ? 'Edit' : 'Add'} alert template</h2>
+    <input id="atName" placeholder="Template name = alert type, e.g. camera_person (lowercase)" value="${esc(t.name)}" ${t.name ? 'disabled' : ''} />
+    <textarea id="atText" rows="6" placeholder="Camera {camera}: person detected at {time} — {reason}">{esc(t.text)}</textarea>
+    <p class="muted small">Placeholders in {curly} brackets are filled from the project's values. {time} and {date} (IST) are always available.</p>
+    <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="atSave">Save</button></div>`,
+  (el, close) => {
+    $('#atSave', el).addEventListener('click', safe(async () => {
+      const name = t.name || $('#atName', el).value.trim();
+      await api(`/alerts/templates/${encodeURIComponent(name)}`, { method: 'PUT', body: { text: $('#atText', el).value } });
+      close(); loadAlerts(); toast('Saved');
+    }));
+  });
+}
+$('#atAdd').addEventListener('click', () => atEditor());
+$('#atList').addEventListener('click', safe(async (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
+  const name = e.target.closest('.kb').dataset.name;
+  const t = atItems.find((x) => x.name === name);
+  if (act === 'edit') atEditor(t);
+  if (act === 'del' && confirm(`Delete template “${name}”?`)) { await api(`/alerts/templates/${encodeURIComponent(name)}`, { method: 'DELETE' }); loadAlerts(); }
+  if (act === 'preview') {
+    const values = {};
+    for (const p of t.placeholders.filter((x) => !['time', 'date'].includes(x))) values[p] = `<${p}>`;
+    const r = await api('/alerts/preview', { method: 'POST', body: { template: name, values } });
+    modal(`<h2>Preview: ${esc(name)}</h2><div class="content" style="white-space:pre-wrap">${esc(r.rendered)}</div><div class="actions"><button class="btn primary" data-close>Close</button></div>`);
+  }
+}));
+
 // ---------------- settings ----------------
 const SETTINGS_SCHEMA = [
   { title: '🧠 AI model', fields: [
@@ -516,6 +567,7 @@ const SETTINGS_SCHEMA = [
     ['build_mode_enabled', 'bool', 'Build mode (admin chat)', 'Owner can ask the bot to write small pages/scripts. Saved for review only, never run or deployed.'],
     ['max_concurrent_llm', 'number', 'Max simultaneous AI calls (all chats)', 'Fair queue: every chat gets its turn, replies stay in their own chat.', { min: 1, max: 10 }],
     ['alert_routes', 'text', 'Alert routing (JSON)', 'Per project and alert type: {"project":{"type":{"to":["self","91XXXXXXXXXX","role:admin"]},"*":{"to":[...]}}}. Only self or allow-listed numbers receive alerts.'],
+    ['alert_dedupe_seconds', 'number', 'Alert dedupe window (seconds)', 'The same project + type + message inside this window is logged but not re-sent. 0 = send every time.', { min: 0, max: 86400 }],
     ['max_replies_per_day', 'number', 'Max AI replies per contact per day', '0 = unlimited. Protects your API bill.', { min: 0 }],
   ] },
   { title: '💬 Behaviour', fields: [

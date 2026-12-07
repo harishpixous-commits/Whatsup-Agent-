@@ -8,7 +8,11 @@ import { startScheduler } from './assistant.js';
 import * as wa from './channels/baileys.js';
 
 // The dashboard "Test chat" is just another channel: replies are stored and shown live.
-registerChannel('playground', { send: async () => ({ id: `pg-${Date.now()}` }), status: () => ({ enabled: true }) });
+registerChannel('playground', {
+  send: async () => ({ id: `pg-${Date.now()}` }),
+  sendMedia: async (_chatId, kind, buf) => ({ id: `pgm-${Date.now()}`, kind, bytes: buf?.length || 0 }),
+  status: () => ({ enabled: true }),
+});
 
 // Auto-delete old messages if a retention period is set.
 function retention() {

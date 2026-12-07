@@ -29,6 +29,7 @@
         <a data-page="playground"><span>🧪</span>Test chat</a>
         <a data-page="knowledge"><span>📚</span>Knowledge</a>
         <a data-page="connectors"><span>🔌</span>Connectors</a>
+        <a data-page="alerts"><span>🔔</span>Alerts</a>
         <a data-page="settings"><span>⚙️</span>Settings</a>
         <a data-page="data"><span>🛡️</span>Data &amp; privacy</a>
         <a data-page="logs"><span>📜</span>Activity log</a>
@@ -128,6 +129,19 @@
         </div>
         <p class="muted">Facts the AI uses to answer: prices, timings, products, FAQs, policies. The most relevant entries are given to the AI for each question.</p>
         <div id="kbList" class="kb-list"></div>
+      </section>
+
+      <!-- Alerts -->
+      <section id="page-alerts" class="page hidden">
+        <div class="page-head">
+          <h1>Project alerts</h1>
+          <button id="atAdd" class="btn primary small">＋ Add template</button>
+        </div>
+        <p class="muted">Preconfigured messages for alerts from your other projects (camera, orders, errors). A project calls <code>POST /api/alerts</code> with its template name and values; the bot fills the {placeholders} and WhatsApps the message plus any screenshot/video to the routed numbers. See docs/INTEGRATION.md for the full contract and a copy-paste example.</p>
+        <h2>Templates</h2>
+        <div id="atList" class="kb-list"></div>
+        <h2 style="margin-top:18px">Recent alerts</h2>
+        <div id="ahList" class="kb-list"></div>
       </section>
 
       <!-- Connectors -->

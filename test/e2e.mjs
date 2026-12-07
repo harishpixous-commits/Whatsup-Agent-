@@ -102,6 +102,48 @@ try {
   const fbMsg = r.messages.filter((m) => m.sender === 'ai').pop();
   ok(fbMsg?.text.includes('KB-USED') && fbMsg?.meta?.provider === 'custom', 'provider fallback when SLM fails', JSON.stringify(fbMsg));
 
+  // project alerts: template manager, routing, dedupe, media, history, SDK
+  await call('PATCH', `/api/contacts/${encodeURIComponent('playground:me')}`, { name: 'Self chat', allowed: 1, role: 'admin' });
+  const key = await call('POST', '/api/api-keys', { name: 'cam', scopes: ['alert'] });
+  ok(key.s === 200 && key.j.key, 'integration key created');
+  const K = { 'x-api-key': key.j.key };
+  const noKey = await fetch(`${base}/api/alerts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: 'home_cam', template: 'camera_person' }) });
+  ok(noKey.status === 401, 'alert without key rejected');
+  const tp = await call('PUT', '/api/alerts/templates/camera_person', { text: 'Camera {camera}: person detected at {time} — {reason}' });
+  ok(tp.s === 200, 'template saved');
+  const tls = (await call('GET', '/api/alerts/templates')).j.templates;
+  ok(tls.some((t) => t.name === 'camera_person' && t.placeholders.includes('camera') && t.placeholders.includes('reason')), 'template listed with placeholders');
+  const pv = await call('POST', '/api/alerts/preview', { template: 'camera_person', values: { camera: 'Front door', reason: 'person detected' } });
+  ok(/Front door/.test(pv.j.rendered) && /\d{2}:\d{2}/.test(pv.j.rendered), 'preview fills placeholders + IST time', pv.j.rendered);
+  const a1 = await call('POST', '/api/alerts', { project: 'home_cam', type: 'camera_person', template: 'camera_person', values: { camera: 'Front door', reason: 'person detected' }, to: 'self' }, K);
+  ok(a1.s === 200 && a1.j.status === 'sent' && a1.j.delivered_to.includes('playground:me'), 'alert delivered to routed self chat', JSON.stringify(a1.j));
+  const a2 = await call('POST', '/api/alerts', { project: 'home_cam', type: 'camera_person', template: 'camera_person', values: { camera: 'Front door', reason: 'person detected' }, to: 'self' }, K);
+  ok(a2.j.deduped === true, 'duplicate alert suppressed by dedupe');
+  const a3 = await call('POST', '/api/alerts', { project: 'home_cam', template: 'nope' }, K);
+  ok(a3.s === 400, 'unknown template rejected');
+  // multipart with screenshot + video
+  const form = new FormData();
+  form.set('project', 'home_cam'); form.set('type', 'camera_person'); form.set('template', 'camera_person');
+  form.set('values', JSON.stringify({ camera: 'Back gate', reason: 'person detected' })); form.set('to', 'self');
+  form.set('screenshot', new Blob([Buffer.from('89504e470d0a1a0a', 'hex')], { type: 'image/png' }), 'shot.png');
+  form.set('video', new Blob([Buffer.from('0000001866747970', 'hex')], { type: 'video/mp4' }), 'clip.mp4');
+  const ar = await fetch(`${base}/api/alerts`, { method: 'POST', headers: { 'x-api-key': key.j.key }, body: form });
+  const a4 = await ar.json();
+  ok(ar.status === 200 && a4.status === 'sent', 'multipart alert with screenshot + video sent', JSON.stringify(a4));
+  const hist = (await call('GET', '/api/alerts/history')).j.alerts;
+  ok(hist.some((h) => h.status === 'deduped') && hist.some((h) => h.media.length === 2), 'history records dedupe + media', JSON.stringify(hist.map((h) => [h.status, h.media.length])));
+  const tdel = await call('DELETE', '/api/alerts/templates/camera_person');
+  ok(tdel.s === 200 && !(await call('GET', '/api/alerts/templates')).j.templates.some((t) => t.name === 'camera_person'), 'template deleted');
+  // SDK client end to end
+  const { WhatsAppAgent } = await import(new URL('../sdk/whatsapp-agent-client.js', import.meta.url));
+  const sdk = new WhatsAppAgent({ baseUrl: base, apiKey: key.j.key });
+  await call('PUT', '/api/alerts/templates/sdk_test', { text: 'SDK {what} at {time}' });
+  const sa = await sdk.alert({ project: 'home_cam', type: 'sdk_test', template: 'sdk_test', values: { what: 'works' }, to: 'self' });
+  ok(sa.status === 'sent', 'SDK alert() delivered', JSON.stringify(sa));
+  const sdkBad = new WhatsAppAgent({ baseUrl: base, apiKey: 'wrong-key-1234567890', retries: 0 });
+  let threw = false; try { await sdkBad.alert({ project: 'home_cam', template: 'sdk_test', values: {}, to: 'self' }); } catch (e) { threw = e.status === 401; }
+  ok(threw, 'SDK rejects a bad key without retrying');
+
   ok((await call('GET', '/api/search?q=coffee')).j.length > 0, 'message search');
   const ex = await call('GET', '/api/export'); ok(ex.s === 200 && ex.j.contacts, 'full export');
   ok((await call('GET', '/api/stats')).s === 200, 'stats');

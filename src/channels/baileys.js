@@ -231,6 +231,18 @@ async function sendVoice(chatId, buf) {
   return { id: res?.key?.id || messageId };
 }
 
+async function sendMedia(chatId, kind, buf, caption = '', mimetype = '') {
+  if (!sock || state !== 'connected') throw new Error('WhatsApp is not connected');
+  const messageId = generateMessageIDV2(sock.user?.id);
+  remember(messageId);
+  const payload = kind === 'video'
+    ? { video: buf, caption, mimetype: mimetype || 'video/mp4' }
+    : { image: buf, caption, mimetype: mimetype || 'image/jpeg' };
+  const res = await sock.sendMessage(chatId, payload, { messageId });
+  if (res?.key?.id) remember(res.key.id);
+  return { id: res?.key?.id || messageId };
+}
+
 async function react(chatId, key, emoji) {
   if (!sock || state !== 'connected' || !key) return;
   await sock.sendMessage(chatId, { react: { text: emoji, key } });
@@ -287,4 +299,4 @@ export async function resolveNumber(phone) {
   return jidNormalizedUser(r.jid);
 }
 
-registerChannel('wa', { send, typing, markRead, react, sendVoice, status });
+registerChannel('wa', { send, typing, markRead, react, sendVoice, sendMedia, status });

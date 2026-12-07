@@ -13,6 +13,8 @@ import { listModels, transcriptionProvider } from './llm.js';
 import { importText } from './knowledge.js';
 import { addClient, emit } from './events.js';
 import { handleIncoming, sendText, noteHumanReply } from './pipeline.js';
+import Busboy from 'busboy';
+import { listTemplates, upsertTemplate, deleteTemplate, renderTemplate, sendAlert, classifyMedia, alertHistory } from './alerts.js';
 import { getChannel } from './channels/index.js';
 import * as wa from './channels/baileys.js';
 import * as cloud from './channels/cloud.js';
@@ -193,45 +195,54 @@ api.put('/api-keys/:id', wrap((req, res) => { setEnabled(req.params.id, !!req.bo
 api.delete('/api-keys/:id', (req, res) => { deleteKey(req.params.id); res.json({ ok: true }); });
 api.get('/api-logs', (req, res) => res.json(recentLogs(Number(req.query.limit) || 200)));
 
-// Start a new chat with any WhatsApp number.
-// Generic alert endpoint for any project. Body: { to: "91XXXXXXXXXX" | "self", text } or { to, template: "name", values: {..} }.
-// Delivered only to the self chat or to allow-listed numbers, so it cannot message strangers.
+// ---------- project alerts (see docs/INTEGRATION.md) ----------
+// POST /api/alerts from any project: JSON or multipart (fields + screenshot/video files).
+// Templates are preconfigured per alert type; routing picks recipients; dedupe stops repeat spam; failed sends retry in the background.
+const parseMultipart = (req) => new Promise((resolve, reject) => {
+  const bb = Busboy({ headers: req.headers, limits: { fileSize: 25 * 1024 * 1024, files: 4, fields: 30 } });
+  const fields = {}, files = [];
+  bb.on('field', (name, val) => { fields[name] = val; });
+  bb.on('file', (name, stream, info) => {
+    const chunks = [];
+    let over = false;
+    stream.on('data', (d) => chunks.push(d));
+    stream.on('limit', () => { over = true; });
+    stream.on('end', () => { if (!over && chunks.length) files.push({ field: name, filename: info.filename, mime: info.mimeType, buf: Buffer.concat(chunks) }); });
+  });
+  bb.on('error', reject);
+  bb.on('finish', () => resolve({ fields, files }));
+  req.pipe(bb);
+});
+
 api.post('/alerts', wrap(async (req, res) => {
-  let text = String(req.body.text || '').trim();
-  if (!text && req.body.template) {
-    let tpls = {};
-    try { tpls = JSON.parse(getSettings().alert_templates || '{}'); } catch { throw new Error('alert_templates setting is not valid JSON'); }
-    const t = tpls[req.body.template];
-    if (!t) throw new Error(`Unknown template "${req.body.template}"`);
-    text = String(t).replace(/\{(\w+)\}/g, (_m, k) => String((req.body.values || {})[k] ?? ''));
+  let body = req.body || {}, files = [];
+  if (String(req.headers['content-type'] || '').includes('multipart/form-data')) ({ fields: body, files } = await parseMultipart(req));
+  let values = body.values || {};
+  if (typeof values === 'string') { try { values = JSON.parse(values || '{}'); } catch { throw new Error('"values" must be a JSON object'); } }
+  const media = files.map((f) => classifyMedia(f.field, f.filename, f.mime, f.buf)).filter(Boolean);
+  try {
+    const result = await sendAlert({
+      project: body.project, type: body.type, templateName: body.template, values,
+      text: body.text, media, to: body.to, apiKey: req.apiKey?.name || '',
+    });
+    req.apiNote = `${result.status}${result.deduped ? ' (dedupe)' : ''}`;
+    res.json(result);
+  } catch (e) {
+    if (e.status === 403) return res.status(403).json({ error: e.message, skipped: e.skipped || [] });
+    throw e;
   }
-  if (!text) throw new Error('Send "text" or "template" + "values"');
-  const all = store.listContacts({ search: '', filter: 'all' });
-  const digits = (x) => String(x || '').replace(/\D/g, '');
-  // Recipients: explicit "to", else routed by project + alert type (alert_routes setting), else self.
-  let targets = req.body.to ? [].concat(req.body.to).map(String) : null;
-  const project = String(req.body.project || ''), type = String(req.body.type || req.body.template || '');
-  if (!targets) {
-    let routes = {};
-    try { routes = JSON.parse(getSettings().alert_routes || '{}'); } catch { throw new Error('alert_routes setting is not valid JSON'); }
-    const r = routes[project] || {};
-    targets = (r[type] || r['*'] || { to: ['self'] }).to || ['self'];
-  }
-  const delivered = [], skipped = [];
-  for (const t of targets) {
-    let list = [];
-    if (t === 'self') list = all.filter((c) => /self chat/i.test(c.name || ''));
-    else if (t.startsWith('role:')) list = all.filter((c) => c.channel === 'wa' && c.allowed && (c.role || getSettings().default_role) === t.slice(5));
-    else list = all.filter((c) => c.channel === 'wa' && digits(c.phone) === digits(t) && c.allowed);
-    if (!list.length) { skipped.push(t); continue; }
-    for (const target of list) {
-      await sendText(target.id, `🔔 ${text.slice(0, 1500)}`, { sender: 'ai', humanize: false, meta: { alert: true, project, type } });
-      delivered.push(target.id);
-    }
-  }
-  if (!delivered.length) return res.status(403).json({ error: 'No recipient is the self chat or an allow-listed number', skipped });
-  res.json({ ok: true, delivered_to: delivered, skipped });
 }));
+
+// Template manager: preconfigure one message template per alert type, with {placeholders}.
+api.get('/alerts/templates', wrap(async (_req, res) => res.json({ templates: listTemplates() })));
+api.put('/alerts/templates/:name', wrap(async (req, res) => res.json(upsertTemplate(req.params.name, req.body?.text))));
+api.delete('/alerts/templates/:name', wrap(async (req, res) => res.json(deleteTemplate(req.params.name))));
+api.post('/alerts/preview', wrap(async (req, res) => {
+  const t = listTemplates().find((x) => x.name === req.body?.template);
+  if (!t) throw new Error(`Unknown template "${req.body?.template}"`);
+  res.json({ rendered: renderTemplate(t.text, req.body?.values || {}) });
+}));
+api.get('/alerts/history', wrap(async (req, res) => res.json({ alerts: alertHistory(req.query.limit) })));
 
 api.post('/send', wrap(async (req, res) => {
   const text = String(req.body.text || '').trim();
